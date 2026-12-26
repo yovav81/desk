@@ -367,10 +367,51 @@ def _tokens(text: str) -> set[str]:
     return {w for w in t.split() if len(w) >= 2}
 
 
+# Everyday words, personal names and place names that also occur in company
+# names (Phase 29). The name tier fires on ANY one distinctive token, and every
+# row in `securities` is a candidate — so when the EQ/CORP lists brought in names
+# like "מבנה נדל"ן", "אדמה", "ביג" or "ישראל קנדה", a macro review saying "מבנה
+# הריבית" or "ביג טק" would have been filed under a company and vanished from the
+# macro tab. Like WORD_LIKE_SYMBOLS, this is a list of WORDS AS NEEDLES, not of
+# securities: a blocked word never matches by name, and the security stays
+# reachable by its number, its ticker and both Bloomberg tiers. A name made only
+# of blocked words is simply not matched by name — a miss, never a wrong claim.
+# The English half is a general business stoplist, not a roster of anything.
+# Refine from real mail with `python -m desk.attribution_dryrun` (local only).
+NAME_TOKEN_BLOCKLIST = frozenset({
+    # Hebrew — everyday words
+    "מבנה", "אדמה", "אור", "כחול", "רבוע", "מגה", "ביג", "דלק", "קרן", "רכוש", "מימון", "הכנסה", "בניה",
+    "לבנין", "יזום", "חברות", "פתרונות", "לחקלאות", "החדשה", "לשעבר", "הישוב", "ארנה", "מרכזי", "קניות",
+    "נכסים", "מניבים", "ריט", "הריט", "ובינוי", "והשקעות", "ופיתוח", "לקרקעות", "ממשכנתאות", "מתחדשות",
+    "מתחדשת", "אנרגיות", "אנרגי", "פטרוליום", "מקבוצת", "מוגבלת", "לימיטד", "לטד", "אינק", "איי", "נדל",
+    "גלובל", "קפיטל", "אקוויטי", "דיבט", "סיניור", "ליווינג", "אנטרפרייזס", "פילדס", "ריאל", "ריאלטי",
+    "אסטייט", "סיטי",
+    # Hebrew — personal and place names
+    "אברהם", "דליה", "נופר", "רני", "ארי", "אפי", "נתנאל", "אלון", "דור", "עמרם", "נמרודי", "קנדה",
+    "אמריקה", "בישראל",
+    # Hebrew — a brand shared with a different, better-known listed company
+    "אלקטרה", "קרסו", "אזורים", "צים",
+    # English — general business words
+    "income", "mortgage", "services", "service", "technology", "systems", "solutions", "global", "capital",
+    "energy", "financial", "finance", "partners", "management", "resources", "digital", "software", "data",
+    "health", "healthcare", "medical", "power", "motors", "foods", "brands", "retail", "bank", "trust",
+    "insurance", "real", "estate", "properties", "realty", "infrastructure", "construction", "engineering",
+    "materials", "industrial", "applied", "integrated", "united", "american", "america", "national",
+    "general", "first", "new", "platforms", "networks", "communications", "media", "games", "entertainment",
+    "auto", "automotive", "trader", "trading", "workshop", "control", "controls", "location", "sterling",
+    "pacific", "atlantic", "europe", "china", "japan", "india", "israel", "oil", "gas", "mining", "steel",
+    "chemical", "chemicals", "electric", "electronics", "semiconductor", "devices", "instruments", "labs",
+    "research", "science", "sciences", "logistics", "transport", "shipping", "airlines", "travel", "hotels",
+    "home", "water", "green", "solar", "wind", "mobile", "cloud", "security", "defense", "aerospace",
+    "space", "limited", "trust", "fund", "funds", "equity", "debt", "senior", "living", "fields",
+})
+
+
 def _distinctive_name_tokens(name: str) -> set[str]:
     return {
         w for w in _tokens(name)
-        if w not in NOISE_TOKENS and len(w) >= MIN_NAME_TOKEN_LEN and not w.isdigit()
+        if w not in NOISE_TOKENS and w not in NAME_TOKEN_BLOCKLIST
+        and len(w) >= MIN_NAME_TOKEN_LEN and not w.isdigit()
     }
 
 
