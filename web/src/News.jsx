@@ -3,21 +3,30 @@ import { theme as t } from './theme';
 import { useNews } from './useNews';
 import { FeedItem, Notice } from './FeedItem';
 import { fmtRelative, tsValue } from './format';
+import { basketIdsOf, filterFeed, listTabs } from './feedScopes.js';
 
-// Left panel: unified feed of four source types with three filter tabs.
+// Left panel: unified feed of four source types with three filter tabs, plus
+// one tab per list the caller can see (EQ / CORP — admin only, via RLS).
 // READ-ONLY. Watchlist sec_ids come in as a prop (reused from the watchlist
 // fetch) to decide "my stocks" membership. Item rendering + badges live in
 // FeedItem.jsx, shared with the detail page.
 
-const TABS = [
+const BASE_TABS = [
   { key: 'mine', label: 'המניות שלי' },
   { key: 'macro', label: 'מאקרו וסקירות' },
   { key: 'all', label: 'הכל' },
 ];
 
-export default function News({ watchSecIds = [], secLabels = {}, secAssetTypes = {}, watchReady = true, refreshTick, mobile = false }) {
-  const { items, status, error, fetchedAt, refresh } = useNews(refreshTick);
-  const [tab, setTab] = useState('all'); // default: הכל
+export default function News({ watchSecIds = [], secLabels = {}, secAssetTypes = {}, lists = {}, initialTab = 'all', watchReady = true, refreshTick, mobile = false }) {
+  // Each scope is fetched server-side (see useNews): the feed is no longer one
+  // pool-wide window that other users' securities can crowd.
+  const basketIds = useMemo(() => basketIdsOf(secAssetTypes), [secAssetTypes]);
+  const { items, status, error, fetchedAt, refresh } = useNews(refreshTick, { watchSecIds, basketIds, lists });
+  const tabs = useMemo(() => [...BASE_TABS, ...listTabs(lists)], [lists]);
+  const [tab, setTab] = useState(initialTab); // default: הכל
+  // A list tab can vanish (lists still loading, or not an admin): fall back.
+  const activeTab = tabs.some((tb) => tb.key === tab) ? tab : 'all';
+  const needsWatch = activeTab === 'mine' || activeTab === 'all';
 
   const [spinning, setSpinning] = useState(false); // icon spins until fetchedAt advances
   const [, forceRel] = useState(0);
@@ -40,42 +49,11 @@ export default function News({ watchSecIds = [], secLabels = {}, secAssetTypes =
     return max || null;
   }, [items]);
 
-  const shown = useMemo(() => {
-    const watch = new Set(watchSecIds);
-    const inWatch = (it) => it.sec_id != null && watch.has(it.sec_id);
-
-    // "My stocks": all four types whose sec_id is in the watchlist (web news
-    // must be category 'stock'); "Macro": macro web news + unassigned emails.
-    const mine = items.filter((it) =>
-      it.type === 'web' ? it.category === 'stock' && inWatch(it) : inWatch(it)
-    );
-    // Macro = the general items (no sec_id, as before) PLUS anything attributed
-    // to an ETF/fund: a basket item is market reading, not company news. A
-    // STOCK-attributed item stays out — it belongs to that security's own feed.
-    // An UNRESOLVABLE sec_id (security not among the loaded watchlist rows) is
-    // treated as NOT macro: never leak an unknown stock item into the macro tab.
-    const isBasket = (secId) => {
-      const at = secAssetTypes[secId];
-      return at === 'etf' || at === 'fund';
-    };
-    // An unattributed email whose SUBJECT is a Bloomberg per-stock alert is about
-    // ONE security by definition (sql/011) — we just couldn't map its exchange
-    // code. Unresolved is not macro, so the flag keeps it out (Phase 21).
-    const macro = items.filter((it) =>
-      it.sec_id != null
-        ? isBasket(it.sec_id)
-        : it.type === 'web' ? it.category === 'macro' : it.type === 'email' && !it.is_single_stock
-    );
-
-    let list;
-    if (tab === 'mine') list = mine;
-    else if (tab === 'macro') list = macro;
-    else {
-      const seen = new Set();
-      list = [...mine, ...macro].filter((it) => (seen.has(it.key) ? false : seen.add(it.key)));
-    }
-    return [...list].sort((a, b) => tsValue(b.ts) - tsValue(a.ts));
-  }, [items, watchSecIds, secAssetTypes, tab]);
+  // Tab predicates live in feedScopes.js (pure, unit-tested).
+  const shown = useMemo(
+    () => filterFeed(items, activeTab, { watchSecIds, secAssetTypes, lists }),
+    [items, watchSecIds, secAssetTypes, lists, activeTab],
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -123,8 +101,8 @@ export default function News({ watchSecIds = [], secLabels = {}, secAssetTypes =
             narrow panel (mobile, or a desktop panel dragged narrow). On
             mobile the padding grows toward a 40px+ tap target. */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {TABS.map((tb) => {
-            const active = tab === tb.key;
+          {tabs.map((tb) => {
+            const active = activeTab === tb.key;
             return (
               <button
                 key={tb.key}
@@ -153,12 +131,12 @@ export default function News({ watchSecIds = [], secLabels = {}, secAssetTypes =
       <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, padding: '0 24px 24px', display: 'flex', flexDirection: 'column' }}>
         {status === 'loading' && <Notice title="טוען…" />}
         {status === 'error' && <Notice title="שגיאה בטעינת החדשות" sub={error} />}
-        {status === 'ready' && (!watchReady && tab !== 'macro') && <Notice title="טוען…" />}
-        {status === 'ready' && (watchReady || tab === 'macro') && shown.length === 0 && (
+        {status === 'ready' && !watchReady && needsWatch && <Notice title="טוען…" />}
+        {status === 'ready' && (watchReady || !needsWatch) && shown.length === 0 && (
           <Notice title="אין חדשות להצגה" />
         )}
         {status === 'ready' &&
-          (watchReady || tab === 'macro') &&
+          (watchReady || !needsWatch) &&
           shown.map((item) => (
             <FeedItem key={item.key} item={item} secLabel={item.sec_id ? secLabels[item.sec_id] : null} />
           ))}

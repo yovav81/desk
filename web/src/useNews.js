@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
+import { dedupeByKey, scopedQueries } from './feedScopes.js';
 
 // Fetches the four source types into ONE unified, type-tagged list (fetched
-// once; the panel filters client-side per tab so tab switches are instant):
+// per SCOPE server-side, then filtered client-side per tab so tab switches are
+// instant — see scopedQueries below):
 //   - web news:    news (category 'stock' | 'macro')      -> type 'web'
 //   - email:       emails (subject/sender, no url)         -> type 'email'
 //   - maya filing: filings where source='maya'             -> type 'maya'
@@ -22,7 +24,7 @@ import { supabase } from './supabaseClient';
 const FEED_LIMIT = 500;
 
 // One mapping per source type, shared by the dashboard feed (useNews, fetches
-// everything) and the detail page (useSecurityFeed, fetches one sec_id) so both
+// every scope) and the detail page (useSecurityFeed, fetches one sec_id) so both
 // speak the identical item shape.
 const mapWeb = (n) => ({
   key: `news-${n.id}`,
@@ -57,7 +59,23 @@ const mapFiling = (f) => ({
   ts: f.published_at,
 });
 
-export function useNews(refreshTick) {
+// One row per source table: its columns, the date it sorts by, and its mapper.
+const TABLES = {
+  news: ['id, sec_id, source, title, url, published_at, category', 'published_at', mapWeb],
+  emails: ['id, sec_id, sender, subject, received_at, is_single_stock', 'received_at', mapEmail],
+  filings: ['id, sec_id, source, title, doc_url, published_at', 'published_at', mapFiling],
+};
+// How each planned query (feedScopes.scopedQueries — the plan and its rationale
+// live there, unit-tested) filters its table. is_single_stock (sql/011) is
+// excluded HERE as well as in the tab predicate, so Bloomberg per-stock alerts
+// can't eat the macro window.
+function applyScope(q, { table, kind, ids }) {
+  if (kind === 'ids') return q.in('sec_id', ids);
+  if (table === 'news') return q.eq('category', 'macro');
+  return q.is('sec_id', null).eq('is_single_stock', false);
+}
+
+export function useNews(refreshTick, { watchSecIds = [], basketIds = [], lists = {} } = {}) {
   const [items, setItems] = useState([]);
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [error, setError] = useState('');
@@ -67,47 +85,47 @@ export function useNews(refreshTick) {
   const [manualTick, setManualTick] = useState(0);
   const refresh = useCallback(() => setManualTick((n) => n + 1), []);
 
+  // Arrays arrive with a fresh identity every render; the effect keys on their
+  // CONTENT so it refetches when a scope really changes (add/remove a security)
+  // and never just because the parent re-rendered.
+  const scopeKey = JSON.stringify([watchSecIds, basketIds, lists]);
+
   useEffect(() => {
     let cancelled = false;
+    const [w, b, l] = JSON.parse(scopeKey);
 
     async function load() {
+      const queries = scopedQueries({ watchSecIds: w, basketIds: b, lists: l });
       // nullsFirst:false matters: DESC ordering puts NULL dates FIRST by
       // default, which would burn window slots on dateless rows.
-      const [newsRes, emailRes, filingRes] = await Promise.all([
-        supabase
-          .from('news')
-          .select('id, sec_id, source, title, url, published_at, category')
-          .order('published_at', { ascending: false, nullsFirst: false })
-          .limit(FEED_LIMIT),
-        supabase
-          .from('emails')
-          .select('id, sec_id, sender, subject, received_at, is_single_stock')
-          .order('received_at', { ascending: false, nullsFirst: false })
-          .limit(FEED_LIMIT),
-        supabase
-          .from('filings')
-          .select('id, sec_id, source, title, doc_url, published_at')
-          .order('published_at', { ascending: false, nullsFirst: false })
-          .limit(FEED_LIMIT),
-      ]);
+      const results = await Promise.all(
+        queries.map((scope) => {
+          const [cols, dateCol] = TABLES[scope.table];
+          return applyScope(supabase.from(scope.table).select(cols), scope)
+            .order(dateCol, { ascending: false, nullsFirst: false })
+            .limit(FEED_LIMIT);
+        }),
+      );
       if (cancelled) return;
 
-      const firstError = newsRes.error || emailRes.error || filingRes.error;
+      const firstError = results.find((r) => r.error)?.error;
       if (firstError) {
         setError(firstError.message || String(firstError));
         setStatus('error');
         return;
       }
 
-      const web = (newsRes.data || []).map(mapWeb);
-      const emails = (emailRes.data || []).map(mapEmail);
-      const filings = (filingRes.data || []).map(mapFiling);
+      // The same row can arrive through two scopes (a security that is both on
+      // the watchlist and on a list): one item per key.
+      const merged = dedupeByKey(
+        results.flatMap((r, i) => (r.data || []).map(TABLES[queries[i].table][2])),
+      );
 
       if (import.meta.env.DEV) {
-        console.debug('[news] web=%d email=%d filings=%d', web.length, emails.length, filings.length);
+        console.debug('[news] scopes=%d items=%d', queries.length, merged.length);
       }
 
-      setItems([...web, ...emails, ...filings]);
+      setItems(merged);
       setStatus('ready');
       setFetchedAt(Date.now());
     }
@@ -118,7 +136,7 @@ export function useNews(refreshTick) {
     };
     // refreshTick (auto-refresh) + manualTick (refresh button) both re-run the
     // fetch. status never returns to 'loading', so refetches swap in flicker-free.
-  }, [refreshTick, manualTick]);
+  }, [refreshTick, manualTick, scopeKey]);
 
   return { items, status, error, fetchedAt, refresh };
 }
