@@ -123,3 +123,13 @@ test('sendPush turns a network failure into status 0 instead of throwing', async
   });
   assert.deepEqual(res, { status: 0 });
 });
+
+test('a push request has a time limit, so one stuck push service cannot hang the round', async () => {
+  let signal;
+  await sendPush({
+    subscription: { endpoint: 'https://push.example.net/send/abc', p256dh: RFC.uaPublic, auth: RFC.auth },
+    payload: Buffer.from('x'), vapid: { ...generateVapidKeys(), subject: 'https://gold.example' },
+    fetchImpl: async (url, init) => { signal = init.signal; return { status: 201 }; },
+  });
+  assert.equal(signal instanceof AbortSignal, true);
+});

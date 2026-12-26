@@ -691,8 +691,20 @@
         fifth feed.
 16. [ ] **Healthchecks: alert on every DOWN** and consider a daily guard that
         fails if `net._http_response` has non-204 rows in the last hour.
-17. [ ] **9 Dependabot vulnerabilities** (4 high, 5 moderate) on the default branch.
+17. [x] **Dependabot vulnerabilities** — fixed 2026-11-12 (`5f97b87`).
 18. [ ] **Version `sql/005_*`** migration files (still untracked).
+19. [ ] **Phase 29 follow-ups** (born 2026-12-26):
+    - `EQ_DATA_TOKEN` secret (read-only PAT for eq-data) — until it exists the
+      EQ list is skipped; then dispatch `tase_list.yml` with `replace_owner`
+      once to replace the owner's watchlist (backup in `watchlist_backup`).
+    - Refine `NAME_TOKEN_BLOCKLIST` from real mail:
+      `python -m desk.attribution_dryrun` on a machine with `.env` (LOCAL ONLY).
+    - Measure after go-live: news step (baseline 190–312 s of 900), MAYA step
+      (baseline 83–123 s), and a week of items per list per day/hour.
+    - News search name for issuers: registered names may return little on
+      Google News — check per-security counts after a week.
+    - Step C (META chat): a dashboard row that reads `list_members` and turns
+      red on `unresolved`; register MAYA as a known overlap CORP ↔ DESK.
 - Carried over:
   - [ ] Decide bond price source (DataHub paid EOD vs manual tier) — manual
         tier now exists as a stopgap for unpriced securities

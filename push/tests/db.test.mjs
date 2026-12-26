@@ -79,3 +79,9 @@ test('an HTTP error throws with the status and without the key or the response b
   const { db } = make([{ status: 401, json: { message: 'secret detail' } }]);
   await assert.rejects(() => db.adminUids(), (e) => /HTTP 401/.test(e.message) && !/SERVICE-KEY|secret detail/.test(e.message));
 });
+
+test('every database request has a time limit', async () => {
+  const { db, calls } = make([{ status: 200, json: [] }]);
+  await db.subscriptions();
+  assert.equal(calls[0].init.signal instanceof AbortSignal, true);
+});

@@ -75,6 +75,10 @@ class PlanCorp(unittest.TestCase):
         m = plan_corp([corp("nomaya", None)], [], []).members[0]
         self.assertEqual((m.status, m.detail, m.sec_id), ("unresolved", "no_maya_id", None))
 
+    def test_bond_only_issuer_without_any_name_falls_back_to_its_key(self):
+        plan = plan_corp([{"key": "anon", "maya_id": 9005}], secs=[], tase=[])
+        self.assertEqual(plan.new_securities[0]["name"], "anon")
+
     def test_non_primary_tase_rows_are_ignored(self):
         plan = plan_corp([corp()], [], [tase("5555555", "אקמה אגח א", 9001, primary=False)])
         self.assertEqual(plan.members[0].sec_id, "MAYA:9001")

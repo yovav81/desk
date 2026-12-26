@@ -121,12 +121,16 @@ def sync(engine, *, corp, eq, commit: bool, validate_global, replace_owner: bool
         if not source:
             log.warning("LISTS %s source unavailable or empty — list left as it is", key)
             continue
-        secs, tase = _load(engine)  # re-read: the other list may just have added rows
-        plan = plan_corp(source, secs, tase) if key == "corp" else plan_eq(source, secs, tase, validate_global)
         try:
+            secs, tase = _load(engine)  # re-read: the other list may just have added rows
+            plan = plan_corp(source, secs, tase) if key == "corp" else plan_eq(source, secs, tase, validate_global)
             counts = apply_plan(engine, key, plan, commit=commit)
         except ValueError as e:  # our own guards: the message holds counts only
             log.warning("LISTS %s NOT applied: %s", key, e)
+            continue
+        except Exception as e:  # one list must not take the other down; class name only (PRIVACY)
+            log.warning("LISTS %s failed: %s — list left as it is", key, type(e).__name__)
+            annotate("warning", f"LISTS {key}", f"failed: {type(e).__name__}")
             continue
         out[key] = {"read": len(source), **counts}
         planned[key] = {m.sec_id for m in plan.members if m.status == "ok" and m.sec_id}

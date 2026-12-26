@@ -8,6 +8,9 @@
 export const inFilter = (ids) =>
   `in.(${ids.map((id) => `"${String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')})`;
 
+// No request may hang the workflow step it runs in.
+const TIMEOUT_MS = 15000;
+
 export function supabaseDb({ url, key, fetchImpl = fetch }) {
   const base = `${url.replace(/\/+$/, '')}/rest/v1`;
   const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
@@ -18,6 +21,7 @@ export function supabaseDb({ url, key, fetchImpl = fetch }) {
       method,
       headers: prefer ? { ...headers, Prefer: prefer } : headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`${method} ${table} -> HTTP ${res.status}`);
     if (res.status === 204) return null;

@@ -60,7 +60,8 @@ All work stays inside `C:\desk`. Never read or write `C:\invest`,
   Do **not** "simplify" this by making `watchlist.user_id` the auth uuid: it
   would break both of those (they map username → integer id) and require a
   destructive type change on a live FK'd column.
-- **The watchlist is the ONLY personal table.** `securities`, `quotes`,
+- **The watchlist is the ONLY personal table** (plus `push_subscriptions`,
+  Phase 29 — one row per device, owner-only). `securities`, `quotes`,
   `price_history`, `news`, `emails`, `filings`, `tase_securities` are the
   **shared pool** — readable by every authenticated user, and `securities`
   INSERT is deliberately open to authenticated (adding a security is a global
@@ -268,7 +269,8 @@ All work stays inside `C:\desk`. Never read or write `C:\invest`,
   `timeout-minutes` (news 15 — measured at 162-security scale; macro/email 5;
   enrich/prices 10); enrich+prices run `if: success() || failure()` so a hung
   email can't starve prices (not on cancel); the Healthchecks ping stays
-  success-only and LAST; `PYTHONUNBUFFERED: "1"` at job level (a timeout-killed
+  success-only and the last COLLECTOR step (only the fail-soft push step, Phase
+  29, comes after it); `PYTHONUNBUFFERED: "1"` at job level (a timeout-killed
   step must not lose its buffered tail); `IMAP4_SSL(timeout=60)` + per-phase
   EMAIL log lines (connect/login/select/search/fetch i/n/storage upload) so
   the intermittent email hang pinpoints itself. Known gaps: DNS resolution
@@ -701,6 +703,87 @@ All work stays inside `C:\desk`. Never read or write `C:\invest`,
   English duplicates) — rejected. CPI/GDP/unemployment prints already arrive via
   the Ynet/Globes/Calcalist macro feeds.
 
+## Phase 29: EQ/CORP lists, per-scope feed, push (2026-12-26)
+
+Design + plan: project docs `claude/desk_eq_corp_news_design_2026-12-26.md` /
+`..._plan_2026-12-26.md`. DESK stays the ONLY news collector; EQ and CORP only
+hand it lists.
+
+- **System lists.** `desk/collect_lists.py` (last step of `tase_list.yml`,
+  daily; dry-run default, `--commit` in CI) reads CORP's public
+  `maya/issuers.json` and EQ's private `00_Master/universe.csv`
+  (`EQ_DATA_TOKEN`, read-only) and places every company on a `securities` row
+  (`desk/lists.py`, pure + unit-tested). Membership is written twice in one
+  transaction: `watchlist` rows of two login-less users (`list:eq`,
+  `list:corp`) — which is what makes every collector gather for them with no
+  collector knowing about lists — and **`list_members`** (sql/012; which list,
+  `ok`/`unresolved` + a reason CODE), read by the UI (admin only, RLS) and META.
+- **Placing rules (no guessing).** CORP: an existing row with the issuer's
+  `maya_company_id` is REUSED (filings are UNIQUE per MAYA report — a second row
+  for the same company would see only one of the two); else the primary stock
+  from `tase_securities` as the same shallow row the UI writes; else a
+  **bond-only issuer row** `sec_id="MAYA:<id>"`, `asset_type='issuer'`,
+  `market='TASE'`, manual price — Hebrew news + MAYA filings, never a price
+  (`collect_enrich` skips `issuer` rows or they would be retried forever). EQ:
+  NASDAQ/NYSE → ticker + CIK from the list; other exchanges → ticker + a FIXED
+  suffix map (ASX `.AX`, XETRA `.DE`, LSE `.L`, TSE `.T`, TWSE `.TW`),
+  validated with the existing GLOBAL validator; TASE → existing ticker match,
+  else ONE registered-name match (exact wins over prefix), else `unresolved`.
+- **A source that cannot be read is SKIPPED, never treated as empty.**
+  `apply_plan` refuses an empty plan and one that would halve a list
+  (shrink guard). "Could not read" must never delete a list.
+- **PRIVACY: the EQ list is private, this repo and its Actions logs are
+  public.** For list `eq` the sync logs COUNTS ONLY, members carry no name or
+  ticker (`source_key` = row number), unexpected exceptions are logged by class
+  name alone (a driver error message can carry row values), and tests use
+  invented names. Never print an EQ name anywhere in this repo.
+- **The owner's watchlist mirrors the lists.** Every admin's own watchlist
+  (`users` ⋈ `profiles.is_admin`) gets the list companies added; one that
+  leaves a list is removed; anything added by hand stays. The one-off
+  `--replace-owner` (dispatch input `replace_owner`) copies the watchlist into
+  `watchlist_backup` and then keeps ONLY list companies — allowed only when BOTH
+  lists synced in that same run. Other users are never touched.
+- **Feed is fetched PER SCOPE** (`web/src/feedScopes.js` — pure, `node --test`;
+  `useNews.js` applies it). The old feed was one newest-500 window per table
+  across the whole pool, filtered client-side — every security anyone added
+  shortened every other user's tab. Now: own watchlist / general macro /
+  ETF-fund baskets / each visible list, each with its own server filter and
+  window. A scope with no ids is skipped (`.in('sec_id', [])` is never sent).
+  Tab predicates moved verbatim into `filterFeed`; the three old tabs return
+  what they always did. **EQ / CORP tabs** appear only when `list_members`
+  returns rows (admins). `/?tab=list:corp` opens the news panel on that tab.
+- **Email name-tier guard: `NAME_TOKEN_BLOCKLIST`** (`collect_email.py`).
+  EVERY `securities` row is a name-tier candidate and ONE distinctive word is
+  enough, so list names ("מבנה נדל\"ן", "אדמה", "ביג", "ישראל קנדה") would have
+  filed macro mail under a company. Blocked WORDS never match by name (like
+  `WORD_LIKE_SYMBOLS`: needles, not securities — still reachable by number,
+  ticker, Bloomberg). Seeded by reading the names, NOT measured: refine with
+  `python -m desk.attribution_dryrun` — **local only**, its output is mail
+  subjects and it refuses to run under GitHub Actions.
+- **Push** (`push/`, zero dependencies). `webpush.mjs` = RFC 8291 + RFC 8292
+  on `node:crypto` (its test reproduces the RFC's worked example byte for
+  byte); `send.mjs` runs as the step AFTER the Healthchecks ping in
+  `collect.yml` (the dead-man watches collection; a slow push service must not
+  look like an outage). Rules: at most ONE notification per list per round;
+  quiet 00:00–07:00 Asia/Jerusalem (nothing sent, marks untouched → the first
+  round after 07:00 delivers the night); "new" = row id past `push_state`
+  (per list × table) — **never `fetched_at`**; only items published in the last
+  24h; the mark moves only after a delivery or when nobody subscribed; admin
+  devices only, per-device list toggles; 404/410 → subscription deleted. Web
+  news + filings are pushed, emails are not. Logs counts only (never a title,
+  never an endpoint — an endpoint is a capability URL).
+- **VAPID keys live in `push_config`** (sql/013), generated by the sender on
+  its first run: the Actions secrets API is not reachable from the session that
+  built this, and nobody should hand-carry a private key. Only the
+  `vapid_public` row is readable by `authenticated`. Dropping the table
+  invalidates every device subscription.
+- **Migrations by dispatch:** `migrate.yml` + `desk/migrate.py` apply named
+  `sql/*.sql` files with `DESK_DB_URL` — one transaction per file, files must be
+  idempotent, no `$$` bodies, no `%`. Manual dispatch only.
+- **Tests exist now:** `python -m unittest discover -s tests` (stdlib, SQLite
+  in-memory), `cd web && npm test`, `node --test push/tests/*.test.mjs`. No
+  test dependency was added anywhere.
+
 ## Security posture (Phase 15 — audit in research/SECURITY_AUDIT_FINDINGS.md)
 
 Audit result: CRITICAL 0, HIGH 2, MEDIUM 5, LOW 6 — every HIGH+MEDIUM
@@ -840,7 +923,9 @@ technical item is CLOSED. What holds now:
 Read from environment only, never hardcoded: `DESK_DB_URL`,
 `DESK_DEFAULT_USER`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SEC_USER_AGENT`
 (descriptive UA with a contact — SEC 403s without it), `FINNHUB_API_KEY`
-(US company-news; the collect.yml news step only), `SUPABASE_URL`, and
+(US company-news; the collect.yml news step only), `SUPABASE_URL`, `EQ_DATA_TOKEN` (read-only, the private eq-data repo — the
+lists sync skips the EQ list without it; a 401 in its log line means the token
+was regenerated and the secret not updated), and
 `SUPABASE_SERVICE_ROLE_KEY` (**bypasses RLS — GitHub Actions Secrets ONLY,
 never in Vault, never in web/, never logged; errors name the variable, never
 the value**). Documented in `.env.example` / `README.md`. In CI these are

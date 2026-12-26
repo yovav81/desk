@@ -113,7 +113,8 @@ def plan_corp(issuers: list[dict], secs: list[dict], tase: list[dict]) -> Plan:
             sec_id = f"MAYA:{cid}"
             if sec_id not in existing and sec_id not in planned:
                 plan.new_securities.append(_row(
-                    sec_id, sec_id, issuer.get("maya_long_name") or issuer.get("maya_name") or issuer.get("name"),
+                    sec_id, sec_id,
+                    issuer.get("maya_long_name") or issuer.get("maya_name") or issuer.get("name") or key or sec_id,
                     "TASE", "manual", maya_company_id=cid, asset_type="issuer", checked=True))
         planned.add(sec_id)
         plan.members.append(Member("corp", key, sec_id, "ok", None))

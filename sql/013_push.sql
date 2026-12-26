@@ -68,4 +68,8 @@ revoke all on public.push_config from anon, authenticated;
 grant select on public.push_config to authenticated;
 grant all on public.push_config to service_role;
 
+-- What the sender reads besides its own tables. The service role normally has
+-- these already; stated here so the sender never depends on a default.
+grant select on public.news, public.filings, public.profiles, public.list_members to service_role;
+
 notify pgrst, 'reload schema';

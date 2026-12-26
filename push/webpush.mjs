@@ -89,6 +89,7 @@ export async function sendPush({ subscription, payload, vapid, ttl = 12 * 3600, 
         Authorization: vapidAuthorization({ endpoint: subscription.endpoint, vapid }),
       },
       body,
+      signal: AbortSignal.timeout(15000), // a stuck push service must not hang the round
     });
     return { status: res.status };
   } catch {

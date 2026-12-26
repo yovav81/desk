@@ -5,7 +5,12 @@ on:
     # Every 15 minutes, phase-shifted +7 off the :00/:15/:30/:45 congestion
     # peaks (and off filings.yml's +3 lane). Filings run in filings.yml.
     - cron: "7,22,37,52 * * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      push_test:
+        description: "Also send one TEST push notification to every admin device"
+        type: boolean
+        default: false
 
 # Least privilege: the collectors only CHECK OUT the repo and talk to external
 # services — nothing here pushes commits or writes to the repo. Actions below
@@ -81,7 +86,8 @@ jobs:
       # MAYA + SEC filings moved to .github/workflows/filings.yml (5-min fast
       # lane) — running them here too would double-poll MAYA and burn queue slots.
 
-      # Dead-man ping — MUST stay the LAST step and MUST NOT get `if: always()`:
+      # Dead-man ping — MUST stay the last COLLECTOR-dependent step and MUST NOT
+      # get `if: always()`:
       # with no continue-on-error above, it runs only when every collector
       # succeeded, so a red run = no ping = Healthchecks alert (silence itself
       # is the alarm). `|| true`: a Healthchecks hiccup at worst delays one
@@ -91,3 +97,16 @@ jobs:
         env:
           HC_PING_COLLECT: ${{ secrets.HC_PING_COLLECT }}
         run: curl -fsS -m 10 --retry 3 "$HC_PING_COLLECT" > /dev/null || true
+
+      # Push notifications for the EQ/CORP lists (Phase 29): at most one per list
+      # per round, to admin devices. Deliberately AFTER the ping — the dead-man
+      # watches collection, and a slow push service must never look like a
+      # collection outage. Zero dependencies (the runner's own Node, node:crypto);
+      # fail-soft, exits 0, logs counts only. Runs after a failed collector too
+      # (what WAS collected is still news), never on cancel.
+      - name: Push notifications
+        if: ${{ success() || failure() }}
+        timeout-minutes: 3
+        env:
+          PUSH_TEST: ${{ inputs.push_test && '1' || '' }}
+        run: node push/send.mjs

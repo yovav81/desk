@@ -70,6 +70,16 @@ class Sync(DbCase):
         self.assertNotIn("corp", out)
         self.assertEqual(self.watch(LIST_USERS["corp"]), ["MAYA:9001", "MAYA:9002"])
 
+    def test_one_list_crashing_does_not_stop_the_other(self):
+        def boom(*a, **k):
+            raise RuntimeError("row ZZZT exploded")
+        with mock.patch.object(collect_lists, "plan_corp", boom), self.assertLogs("collect_lists", level="WARNING") as cap:
+            out = self.run_sync()
+        self.assertNotIn("corp", out)
+        self.assertEqual(self.watch(LIST_USERS["eq"]), ["QQ9.L", "ZZZT"])
+        self.assertIn("RuntimeError", "\n".join(cap.output))
+        self.assertNotIn("ZZZT", "\n".join(cap.output))
+
     def test_dry_run_writes_nothing(self):
         out = self.run_sync(commit=False)
         self.assertEqual(self.q(select(securities.c.sec_id)), [])
