@@ -268,12 +268,15 @@ def apply_plan(engine, list_key: str, plan: Plan, *, commit: bool, force: bool =
     return counts
 
 
-def listed_sec_ids(engine) -> set[str]:
-    """Every placed ('ok') security across all lists, as stored right now."""
+def listed_by_list(engine) -> dict[str, set[str]]:
+    """Placed ('ok') securities per list, as stored right now."""
+    out: dict[str, set[str]] = defaultdict(set)
     with engine.connect() as conn:
-        rows = conn.execute(select(list_members.c.sec_id).where(
+        rows = conn.execute(select(list_members.c.list_key, list_members.c.sec_id).where(
             list_members.c.status == "ok", list_members.c.sec_id.is_not(None)))
-        return {r[0] for r in rows}
+        for list_key, sec_id in rows:
+            out[list_key].add(sec_id)
+    return dict(out)
 
 
 def owner_user_ids(engine) -> list[int]:
@@ -310,6 +313,14 @@ def mirror_to_owner(engine, user_id: int, desired: set[str], previously_listed: 
         rows = conn.execute(select(watchlist.c.sec_id, watchlist.c.added_at, watchlist.c.position)
                             .where(watchlist.c.user_id == user_id)).all()
         current = {r.sec_id for r in rows}
+        if not commit:
+            # A dry run cannot execute these writes and roll back: the list
+            # securities themselves were not committed, so the inserts would trip
+            # the FK. The plan is set arithmetic anyway — report it as such.
+            gone = (current - desired) if replace else ((current & set(previously_listed)) - desired)
+            trans.rollback()
+            return {"owner_added": len(desired - current), "owner_removed": len(gone),
+                    "owner_backed_up": len(rows) if replace else 0}
         if replace:
             for r in rows:
                 conn.execute(watchlist_backup.insert().values(
@@ -330,10 +341,7 @@ def mirror_to_owner(engine, user_id: int, desired: set[str], previously_listed: 
                     .values(user_id=user_id, sec_id=sec_id, position=pos).returning(watchlist.c.id))
             counts["owner_added"] += conn.execute(stmt).first() is not None
 
-        if commit:
-            trans.commit()
-        else:
-            trans.rollback()
+        trans.commit()
     except Exception:
         trans.rollback()
         raise

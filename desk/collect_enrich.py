@@ -104,7 +104,11 @@ def tase_needing_enrichment(engine) -> list[dict]:
     stmt = (
         select(securities)
         .join(watchlist, watchlist.c.sec_id == securities.c.sec_id)
-        .where(securities.c.market == "TASE", securities.c.yahoo_symbol.is_(None))
+        # 'issuer' rows (desk.lists: bond-only issuers, sec_id "MAYA:<id>") have
+        # no stock and so no ticker to find — without this they would be retried
+        # on every run forever and eat the MAX_PER_RUN budget of real additions.
+        .where(securities.c.market == "TASE", securities.c.yahoo_symbol.is_(None),
+               securities.c.asset_type != "issuer")
         .distinct()
     )
     with engine.connect() as conn:
