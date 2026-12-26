@@ -80,6 +80,23 @@ class Sync(DbCase):
         self.assertIn("RuntimeError", "\n".join(cap.output))
         self.assertNotIn("ZZZT", "\n".join(cap.output))
 
+    def test_a_skipped_list_says_why_in_an_annotation(self):
+        # Run logs are not readable from everywhere; annotations are.
+        with mock.patch.object(collect_lists, "annotate") as ann:
+            self.run_sync(corp=None)
+        self.assertIn(("warning", "LISTS corp", "source unavailable or empty — list left as it is"),
+                      [c.args for c in ann.call_args_list])
+
+    def test_a_refused_plan_says_why_in_an_annotation(self):
+        self.run_sync()
+        many = [{"key": f"k{n}", "name": "n", "maya_name": "n", "maya_id": 9100 + n} for n in range(10)]
+        self.run_sync(corp=many)
+        with mock.patch.object(collect_lists, "annotate") as ann:
+            self.run_sync(corp=many[:3])
+        notes = [c.args for c in ann.call_args_list if c.args[1] == "LISTS corp"]
+        self.assertEqual(notes[0][0], "warning")
+        self.assertIn("shrink guard", notes[0][2])
+
     def test_dry_run_writes_nothing(self):
         out = self.run_sync(commit=False)
         self.assertEqual(self.q(select(securities.c.sec_id)), [])

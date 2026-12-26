@@ -69,10 +69,15 @@ def fetch_corp() -> list[dict] | None:
         r = requests.get(CORP_URL, timeout=30)
         if r.status_code != 200:
             log.warning("LISTS corp source HTTP %d", r.status_code)
+            annotate("warning", "LISTS corp source", f"HTTP {r.status_code}")
             return None
-        return parse_corp_json(r.content.decode("utf-8"))
+        rows = parse_corp_json(r.content.decode("utf-8"))
+        if rows is None:
+            annotate("warning", "LISTS corp source", f"HTTP 200 but not the list ({len(r.content)} bytes)")
+        return rows
     except Exception as e:
         log.warning("LISTS corp source failed: %s", type(e).__name__)
+        annotate("warning", "LISTS corp source", f"failed: {type(e).__name__}")
         return None
 
 
@@ -87,6 +92,7 @@ def fetch_eq(token: str | None) -> list[dict] | None:
         if r.status_code != 200:
             # 401 = the token was regenerated/revoked; 404 = it cannot see the repo.
             log.warning("LISTS eq source HTTP %d (check EQ_DATA_TOKEN)", r.status_code)
+            annotate("warning", "LISTS eq source", f"HTTP {r.status_code} (check EQ_DATA_TOKEN)")
             return None
         return parse_eq_csv(r.content.decode("utf-8-sig"))
     except Exception as e:
@@ -120,6 +126,7 @@ def sync(engine, *, corp, eq, commit: bool, validate_global, replace_owner: bool
     for key, source in (("corp", corp), ("eq", eq)):
         if not source:
             log.warning("LISTS %s source unavailable or empty — list left as it is", key)
+            annotate("warning", f"LISTS {key}", "source unavailable or empty — list left as it is")
             continue
         try:
             secs, tase = _load(engine)  # re-read: the other list may just have added rows
@@ -127,6 +134,7 @@ def sync(engine, *, corp, eq, commit: bool, validate_global, replace_owner: bool
             counts = apply_plan(engine, key, plan, commit=commit)
         except ValueError as e:  # our own guards: the message holds counts only
             log.warning("LISTS %s NOT applied: %s", key, e)
+            annotate("warning", f"LISTS {key}", f"not applied: {e}")
             continue
         except Exception as e:  # one list must not take the other down; class name only (PRIVACY)
             log.warning("LISTS %s failed: %s — list left as it is", key, type(e).__name__)
