@@ -30,6 +30,7 @@ class SplitStatements(unittest.TestCase):
 class ApplyFile(unittest.TestCase):
     def setUp(self):
         self.engine = get_engine("sqlite://")
+        self.addCleanup(self.engine.dispose)
 
     def _write(self, body):
         fd, path = tempfile.mkstemp(suffix=".sql")
@@ -59,6 +60,7 @@ class ApplyFile(unittest.TestCase):
 class Schema(unittest.TestCase):
     def test_init_db_creates_list_members(self):
         engine = get_engine("sqlite://")
+        self.addCleanup(engine.dispose)
         init_db(engine)
         cols = {c["name"] for c in inspect(engine).get_columns("list_members")}
         self.assertEqual(cols, {"list_key", "source_key", "sec_id", "status", "detail", "checked_at"})

@@ -71,6 +71,19 @@ watchlist = Table(
     UniqueConstraint("user_id", "sec_id", name="uq_watchlist_user_sec"),
 )
 
+# A copy of a personal watchlist taken right before the lists sync REPLACES it
+# (desk.collect_lists --replace-owner; sql/012). Append-only, no key: it is a
+# safety net, read by hand when something has to be restored.
+watchlist_backup = Table(
+    "watchlist_backup",
+    metadata,
+    Column("backed_up_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("user_id", Integer, nullable=False),
+    Column("sec_id", String(32), nullable=False),
+    Column("added_at", DateTime(timezone=True), nullable=True),
+    Column("position", Integer, nullable=True),
+)
+
 # Who is on each system list (EQ / CORP) and whether the sync could place them
 # (sql/012). Written ONLY by desk.collect_lists; read by the dashboard (admin
 # only, via RLS) and by META. The list's securities ALSO sit on the watchlist of
