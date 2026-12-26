@@ -67,7 +67,24 @@ watchlist = Table(
     Column("user_id", Integer, ForeignKey("users.id"), nullable=False),
     Column("sec_id", String(32), ForeignKey("securities.sec_id"), nullable=False),
     Column("added_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("position", Integer, nullable=True),  # sql/006: per-user manual order; NULL = unordered
     UniqueConstraint("user_id", "sec_id", name="uq_watchlist_user_sec"),
+)
+
+# Who is on each system list (EQ / CORP) and whether the sync could place them
+# (sql/012). Written ONLY by desk.collect_lists; read by the dashboard (admin
+# only, via RLS) and by META. The list's securities ALSO sit on the watchlist of
+# a login-less list user ("list:eq" / "list:corp") — that row is what makes every
+# collector gather for them; this table is what says which list they came from.
+list_members = Table(
+    "list_members",
+    metadata,
+    Column("list_key", String(16), primary_key=True),  # eq | corp
+    Column("source_key", String(64), primary_key=True),  # the source's own key for the company
+    Column("sec_id", String(32), ForeignKey("securities.sec_id"), nullable=True),  # NULL when unresolved
+    Column("status", String(16), nullable=False),  # ok | unresolved
+    Column("detail", String(255), nullable=True),  # reason code when unresolved — never a company name
+    Column("checked_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
 Index("ix_watchlist_user_id", watchlist.c.user_id)
 
@@ -281,6 +298,12 @@ def _migrate(engine) -> None:
                 conn.execute(text("ALTER TABLE securities ADD COLUMN yahoo_symbol VARCHAR(32)"))
             if "maya_company_id" not in cols:
                 conn.execute(text("ALTER TABLE securities ADD COLUMN maya_company_id INTEGER"))
+    if "watchlist" in tables:
+        # Prod got this column from sql/006; this only brings an old local DB up
+        # to the schema above (no-op wherever the column already exists).
+        if "position" not in {c["name"] for c in insp.get_columns("watchlist")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE watchlist ADD COLUMN position INTEGER"))
     if "news" in tables:
         news_cols = {c["name"] for c in insp.get_columns("news")}
         if "category" not in news_cols:

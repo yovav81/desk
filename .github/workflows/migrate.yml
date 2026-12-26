@@ -1,0 +1,55 @@
+name: migrate
+
+# Applies committed sql/*.sql files to the database with the collectors' own
+# connection (DESK_DB_URL, the table owner). MANUAL ONLY — there is no schedule
+# and no push trigger: a migration runs because someone dispatched it, naming
+# the files. Each file is one transaction and must be idempotent
+# (desk/migrate.py enforces the rest). Output is file names and statement
+# counts — never row data.
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: "Space-separated paths under sql/ (e.g. sql/012_list_members.sql)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desk-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONUNBUFFERED: "1"
+      DESK_DB_URL: ${{ secrets.DESK_DB_URL }}
+      MIGRATE_FILES: ${{ inputs.files }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Require DESK_DB_URL
+        run: |
+          if [ -z "$DESK_DB_URL" ]; then
+            echo "::error::DESK_DB_URL secret is not set — refusing to run."
+            exit 1
+          fi
+
+      - name: Apply
+        run: |
+          # Word-splitting is intended: the input is a list of paths, and
+          # desk.migrate rejects anything that is not sql/<name>.sql.
+          python -m desk.migrate $MIGRATE_FILES
+          echo "::notice title=MIGRATE::applied: $MIGRATE_FILES"
