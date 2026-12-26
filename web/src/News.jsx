@@ -4,6 +4,7 @@ import { useNews } from './useNews';
 import { FeedItem, Notice } from './FeedItem';
 import { fmtRelative, tsValue } from './format';
 import { basketIdsOf, filterFeed, listTabs } from './feedScopes.js';
+import PushControl from './PushControl';
 
 // Left panel: unified feed of four source types with three filter tabs, plus
 // one tab per list the caller can see (EQ / CORP — admin only, via RLS).
@@ -97,6 +98,8 @@ export default function News({ watchSecIds = [], secLabels = {}, secAssetTypes =
             {fetchedAt && <span style={{ color: t.mut }}>עודכן: {fmtRelative(fetchedAt)}</span>}
           </button>
         </div>
+        {/* Notifications for the lists — only for whoever can see a list tab. */}
+        {tabs.length > BASE_TABS.length && <PushControl />}
         {/* flexWrap: the three chips must never overflow — they wrap on a
             narrow panel (mobile, or a desktop panel dragged narrow). On
             mobile the padding grows toward a 40px+ tap target. */}

@@ -81,3 +81,53 @@ self.addEventListener('fetch', (event) => {
     })),
   );
 });
+
+/* ---- Push notifications (Phase 29) -------------------------------------
+ * The sender (push/send.mjs) posts a small JSON: { title, body, tag, url }.
+ * One tag per list, so a newer round REPLACES the older banner instead of
+ * stacking. Nothing here touches the cache rules above.
+ */
+self.addEventListener('push', (event) => {
+  let d = {};
+  try {
+    d = (event.data && event.data.json()) || {};
+  } catch {
+    d = {}; // unreadable payload: still show something — a silent push is penalised by browsers
+  }
+  event.waitUntil(
+    self.registration.showNotification(d.title || 'GOLD', {
+      body: d.body || '',
+      tag: d.tag || 'gold',
+      renotify: true,
+      dir: 'rtl',
+      lang: 'he',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: d.url || '/' },
+    }),
+  );
+});
+
+// The target comes from a push payload: only ever open OUR origin.
+function sameOriginUrl(raw) {
+  const home = self.location.origin + '/';
+  try {
+    const u = new URL(raw || '/', self.location.origin);
+    return u.origin === self.location.origin ? u.href : home;
+  } catch {
+    return home;
+  }
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = sameOriginUrl(event.notification.data && event.notification.data.url);
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+      const win = wins.find((w) => 'navigate' in w);
+      if (!win) return self.clients.openWindow(url);
+      // navigate() rejects for a window this worker does not control yet.
+      return win.navigate(url).then((w) => (w || win).focus()).catch(() => self.clients.openWindow(url));
+    }),
+  );
+});
