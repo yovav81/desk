@@ -69,9 +69,12 @@ export async function runPush({ db, send = sendPush, now = Date.now(), test = fa
 
   async function deliver(targets, note) {
     const payload = Buffer.from(JSON.stringify(note));
-    const r = { sent: 0, failed: 0, removed: 0 };
+    // codes: how many devices got which HTTP status — the only clue when a push
+    // service refuses us, and safe to log (no endpoint, no content).
+    const r = { sent: 0, failed: 0, removed: 0, codes: {} };
     for (const subscription of targets) {
       const { status } = await send({ subscription, payload, vapid });
+      r.codes[status] = (r.codes[status] || 0) + 1;
       if (status >= 200 && status < 300) r.sent += 1;
       else if (status === 404 || status === 410) {
         // The push service says this subscription no longer exists.
@@ -115,7 +118,7 @@ export async function runPush({ db, send = sendPush, now = Date.now(), test = fa
         .filter((r) => !r.published_at || now - Date.parse(r.published_at) <= DAY_MS)
         .reverse(); // newest first: those titles lead the notification
     }
-    const res = { items: fresh.news.length + fresh.filings.length, sent: 0, failed: 0, removed: 0, quiet: false };
+    const res = { items: fresh.news.length + fresh.filings.length, sent: 0, failed: 0, removed: 0, quiet: false, codes: {} };
     out[list] = res;
     if (!Object.keys(top).length) continue;
 
@@ -145,9 +148,10 @@ async function main() {
   try {
     const out = await runPush({ db: supabaseDb({ url, key }), test: process.env.PUSH_TEST === '1' });
     for (const [list, r] of Object.entries(out)) {
-      const line = `items=${r.items} sent=${r.sent} failed=${r.failed} removed=${r.removed} quiet=${r.quiet}`;
+      const codes = Object.entries(r.codes).map(([c, n]) => `${c}x${n}`).join(',') || '-';
+      const line = `items=${r.items} sent=${r.sent} failed=${r.failed} removed=${r.removed} quiet=${r.quiet} http=${codes}`;
       console.log(`PUSH ${list} ${line}`);
-      if (annotate && (r.items || r.sent || r.failed || r.removed)) console.log(`::notice title=PUSH ${list}::${line}`);
+      if (annotate && (list === 'test' || r.items || r.sent || r.failed || r.removed)) console.log(`::notice title=PUSH ${list}::${line}`);
     }
     if (!Object.keys(out).length) console.log('PUSH nothing to do (no list members yet)');
   } catch (e) {

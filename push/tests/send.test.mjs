@@ -81,7 +81,7 @@ test('new items go out as ONE notification per list and the marks advance', asyn
   const out = await runPush({ db, send, now: DAY });
   assert.deepEqual(sent.map((s) => [s.title, s.tag]), [['CORP — 2 כותרות, דיווח אחד', 'gold-corp'], ['EQ — כותרת אחת', 'gold-eq']]);
   assert.deepEqual(db.state, { 'corp:news': 12, 'corp:filings': 15, 'eq:news': 13, 'eq:filings': 10 });
-  assert.deepEqual(out.corp, { items: 3, sent: 1, failed: 0, removed: 0, quiet: false });
+  assert.deepEqual(out.corp, { items: 3, sent: 1, failed: 0, removed: 0, quiet: false, codes: { 201: 1 } });
 });
 
 test('newest titles lead the notification body', async () => {
@@ -182,9 +182,24 @@ test('test mode sends one notification to every admin device and touches no mark
   const out = await runPush({ db, send, now: Date.UTC(2026, 11, 26, 23, 0, 0), test: true });
   assert.deepEqual(sent.map((s) => [s.title, s.tag]), [['GOLD — בדיקת התראות', 'gold-test']]);
   assert.deepEqual(db.state, marked);
-  assert.deepEqual(out.test, { items: 0, sent: 1, failed: 0, removed: 0, quiet: false });
+  assert.deepEqual(out.test, { items: 0, sent: 1, failed: 0, removed: 0, quiet: false, codes: { 201: 1 } });
 });
 
 test('inFilter quotes every id (ids contain ":" and ".")', () => {
   assert.equal(inFilter(['MAYA:1630', 'QQ9.L', 'a"b']), 'in.("MAYA:1630","QQ9.L","a\\"b")');
+});
+
+test('the result says which HTTP statuses the push services answered with', async () => {
+  const db = fakeDb({ state: { ...marked }, rows: { news: [news(11, 'S1', 'c')], filings: [] } });
+  db.subs.push({ endpoint: 'https://push.example/b', user_uid: 'admin-1', p256dh: 'P', auth: 'A', lists: ['corp'] });
+  const { send } = recorder((sub) => (sub.endpoint.endsWith('/a') ? 403 : 201));
+  const out = await runPush({ db, send, now: DAY });
+  assert.deepEqual(out.corp.codes, { 201: 1, 403: 1 });
+});
+
+test('a list with nothing sent reports no statuses', async () => {
+  const db = fakeDb({ state: { ...marked } });
+  const { send } = recorder();
+  const out = await runPush({ db, send, now: DAY });
+  assert.deepEqual(out.corp, { items: 0, sent: 0, failed: 0, removed: 0, quiet: false, codes: {} });
 });

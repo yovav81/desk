@@ -1,0 +1,26 @@
+name: push-test
+
+# MANUAL ONLY. Sends ONE test notification ("GOLD — בדיקת התראות") to every
+# admin device and nothing else: no marks are read or moved, quiet hours are
+# ignored. Exists so the push path (keys, encryption, the push services) can be
+# checked in seconds without running a whole collection round. The result is
+# an annotation with counts and HTTP status codes — never an endpoint.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  push-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      PUSH_TEST: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Send test notification
+        run: node push/send.mjs
