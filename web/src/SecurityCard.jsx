@@ -86,7 +86,7 @@ export default function SecurityCard({ sec, onRemove, onOpen, editMode, onMove }
                 whiteSpace: 'nowrap',
               }}
             >
-              ממתין לנתונים
+              {sec.asset_type === 'issuer' ? 'מנפיק אג"ח · ללא מחיר' : 'ממתין לנתונים'}
             </div>
           ) : (
             manual && (

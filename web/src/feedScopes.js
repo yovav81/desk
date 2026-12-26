@@ -96,3 +96,23 @@ export function listTabs(lists = {}) {
     label,
   }));
 }
+
+// list_members rows -> { eq: [sec_id…], corp: [sec_id…] }. Unplaced members
+// (sec_id null) carry nothing to show.
+export function groupLists(rows) {
+  const out = {};
+  for (const r of rows || []) {
+    if (r.sec_id == null) continue;
+    (out[r.list_key] ||= []).push(r.sec_id);
+  }
+  return out;
+}
+
+// A push notification opens the app at /?tab=list:corp. Only tab keys this
+// module knows are honoured — the value comes from a URL.
+const KNOWN_TABS = new Set(['mine', 'macro', 'all', ...LIST_LABELS.map(([key]) => `list:${key}`)]);
+
+export function tabFromSearch(search) {
+  const tab = new URLSearchParams(search || '').get('tab');
+  return tab && KNOWN_TABS.has(tab) ? tab : null;
+}

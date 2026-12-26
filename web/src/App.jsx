@@ -3,6 +3,8 @@ import { supabase } from './supabaseClient';
 import { theme as t } from './theme';
 import Watchlist from './Watchlist';
 import News from './News';
+import { useLists } from './useLists';
+import { tabFromSearch } from './feedScopes.js';
 import Detail from './Detail';
 import { useWatchlist } from './useWatchlist';
 import { useIsMobile } from './useIsMobile';
@@ -576,7 +578,12 @@ function Dashboard({ session, isAdmin = false }) {
   // tabs. Both hooks are unconditional (React hook rules); the branch happens
   // at the RETURN below, so the desktop tree stays byte-identical to today.
   const isMobile = useIsMobile();
-  const [mobileTab, setMobileTab] = useState('watch');
+  // A push notification opens /?tab=list:corp — land on the news panel, on that
+  // filter. Read once: this is where the session STARTS, not a live route.
+  const [initialNewsTab] = useState(() => tabFromSearch(window.location.search));
+  const [mobileTab, setMobileTab] = useState(initialNewsTab ? 'news' : 'watch');
+  // EQ / CORP membership (admin only; {} for everyone else).
+  const lists = useLists(isAdmin);
   // Install-banner dismissal lives HERE, not inside the banner: Dashboard
   // survives tab flips and the detail page, so ✕ stays dismissed for the
   // session. State only — localStorage is banned by project rule.
@@ -598,12 +605,6 @@ function Dashboard({ session, isAdmin = false }) {
     };
   }, []);
   const watchSecIds = wl.rows.map((r) => r.sec_id);
-  // sec_id -> label for the news security tags. Prefer the registered name
-  // (securities.name — already fetched), so a TASE tag reads "בנק לאומי לישראל
-  // בע\"מ", not the bare number 604611. Fall back to symbol then sec_id so a
-  // security missing its name never renders blank. Every displayed feed item
-  // with a sec_id is a watchlist security, so this map covers them.
-  const secLabels = Object.fromEntries(wl.rows.map((r) => [r.sec_id, r.name || r.symbol || r.sec_id]));
   // sec_id -> asset_type, from the SAME watchlist rows (useWatchlist already
   // selects asset_type) — the macro tab needs it to tell an ETF/fund item from
   // a stock item. No extra query: a security outside these rows stays unknown,
@@ -614,13 +615,16 @@ function Dashboard({ session, isAdmin = false }) {
   // undefined and fell out of every tab. Fail-soft: on error the map stays empty
   // and macro shows only the general items, exactly as before.
   const [assetTypes, setAssetTypes] = useState({});
+  const [secNames, setSecNames] = useState({});
   useEffect(() => {
     let cancelled = false;
     supabase
       .from('securities')
-      .select('sec_id, asset_type')
+      .select('sec_id, asset_type, name')
       .then(({ data }) => {
-        if (!cancelled) setAssetTypes(Object.fromEntries((data || []).map((r) => [r.sec_id, r.asset_type])));
+        if (cancelled) return;
+        setAssetTypes(Object.fromEntries((data || []).map((r) => [r.sec_id, r.asset_type])));
+        setSecNames(Object.fromEntries((data || []).map((r) => [r.sec_id, r.name])));
       });
     return () => {
       cancelled = true;
@@ -634,6 +638,15 @@ function Dashboard({ session, isAdmin = false }) {
   const secAssetTypes = useMemo(
     () => ({ ...assetTypes, ...Object.fromEntries(wl.rows.map((r) => [r.sec_id, r.asset_type])) }),
     [assetTypes, wl.rows],
+  );
+
+  // sec_id -> label for the news security tags. Watchlist rows first (name,
+  // then symbol, then sec_id — never blank); the session-wide names fill in
+  // securities that are on a LIST but not on this watchlist, so an EQ/CORP item
+  // is tagged with the company name, not a bare id.
+  const secLabels = useMemo(
+    () => ({ ...secNames, ...Object.fromEntries(wl.rows.map((r) => [r.sec_id, r.name || r.symbol || r.sec_id])) }),
+    [secNames, wl.rows],
   );
 
   async function onLogout() {
@@ -748,6 +761,8 @@ function Dashboard({ session, isAdmin = false }) {
             watchSecIds={watchSecIds}
             secLabels={secLabels}
             secAssetTypes={secAssetTypes}
+            lists={lists}
+            initialTab={initialNewsTab || 'all'}
             watchReady={wl.status === 'ready'}
             refreshTick={refreshTick}
           />
@@ -827,6 +842,8 @@ function Dashboard({ session, isAdmin = false }) {
             watchSecIds={watchSecIds}
             secLabels={secLabels}
             secAssetTypes={secAssetTypes}
+            lists={lists}
+            initialTab={initialNewsTab || 'all'}
             watchReady={wl.status === 'ready'}
             refreshTick={refreshTick}
           />

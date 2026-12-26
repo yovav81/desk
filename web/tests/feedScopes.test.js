@@ -83,3 +83,31 @@ test('scopes: mine, basket and each non-empty list get all three tables', () =>
 
 test('scopes: no arguments at all still yields the macro queries', () =>
   assert.deepEqual(shape(scopedQueries()), ['news:macro:', 'emails:macro:']));
+
+import { groupLists, tabFromSearch } from '../src/feedScopes.js';
+
+test('groupLists: rows -> ids per list, placed members only', () =>
+  assert.deepEqual(
+    groupLists([
+      { list_key: 'corp', sec_id: 'A' }, { list_key: 'eq', sec_id: 'B' },
+      { list_key: 'corp', sec_id: 'C' }, { list_key: 'corp', sec_id: null },
+    ]),
+    { corp: ['A', 'C'], eq: ['B'] },
+  ));
+
+test('groupLists: nothing readable -> no lists', () => {
+  assert.deepEqual(groupLists([]), {});
+  assert.deepEqual(groupLists(undefined), {});
+});
+
+test('tabFromSearch reads a known tab from the URL', () => {
+  assert.equal(tabFromSearch('?tab=list:corp'), 'list:corp');
+  assert.equal(tabFromSearch('?tab=list%3Aeq&x=1'), 'list:eq');
+  assert.equal(tabFromSearch('?tab=macro'), 'macro');
+});
+
+test('tabFromSearch ignores anything it does not know', () => {
+  assert.equal(tabFromSearch(''), null);
+  assert.equal(tabFromSearch('?tab=list:nope'), null);
+  assert.equal(tabFromSearch('?tab=<script>'), null);
+});
