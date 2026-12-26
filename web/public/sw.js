@@ -108,20 +108,27 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// The target comes from a push payload: only ever open OUR origin.
-function sameOriginUrl(raw) {
+// Where a tap goes. A notification about one item carries that item's own link
+// (the article, the filed document) so the tap lands ON it; list/summary
+// notifications carry a path inside GOLD. The link originates in stored feed
+// data, so only plain http(s) is ever opened (the dashboard's safeUrl rule) —
+// anything else lands on GOLD's home.
+function tapTarget(raw) {
   const home = self.location.origin + '/';
   try {
     const u = new URL(raw || '/', self.location.origin);
-    return u.origin === self.location.origin ? u.href : home;
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return { url: home, own: true };
+    return { url: u.href, own: u.origin === self.location.origin };
   } catch {
-    return home;
+    return { url: home, own: true };
   }
 }
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = sameOriginUrl(event.notification.data && event.notification.data.url);
+  const { url, own } = tapTarget(event.notification.data && event.notification.data.url);
+  // An outside link opens in its own window: the GOLD window stays where it is.
+  if (!own) return event.waitUntil(self.clients.openWindow(url));
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
       const win = wins.find((w) => 'navigate' in w);

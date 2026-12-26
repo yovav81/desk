@@ -33,7 +33,7 @@ test('newRows asks for rows after the mark, for these securities, oldest first',
   assert.equal(p.get('sec_id'), 'in.("MAYA:1","QQ9.L")');
   assert.equal(p.get('id'), 'gt.10');
   assert.equal(p.get('order'), 'id.asc');
-  assert.equal(p.get('select'), 'id,sec_id,title,published_at');
+  assert.equal(p.get('select'), 'id,sec_id,title,published_at,url');
 });
 
 test('maxId is 0 for an empty table', async () => {
@@ -84,4 +84,25 @@ test('every database request has a time limit', async () => {
   const { db, calls } = make([{ status: 200, json: [] }]);
   await db.subscriptions();
   assert.equal(calls[0].init.signal instanceof AbortSignal, true);
+});
+
+test('filings rows carry the document link and where they were filed', async () => {
+  const { db, calls } = make([{ status: 200, json: [] }]);
+  await db.newRows('filings', ['A'], 0);
+  assert.equal(calls[0].url.searchParams.get('select'), 'id,sec_id,title,published_at,doc_url,source');
+});
+
+test('latestRows asks for the newest rows of these securities', async () => {
+  const { db, calls } = make([{ status: 200, json: [{ id: 9 }] }]);
+  assert.deepEqual(await db.latestRows('news', ['A', 'B'], 1), [{ id: 9 }]);
+  const q = calls[0].url.searchParams;
+  assert.deepEqual([q.get('sec_id'), q.get('order'), q.get('limit')], ['in.("A","B")', 'id.desc', '1']);
+});
+
+test('securityNames maps sec_id to name and asks nothing for an empty list', async () => {
+  const { db, calls } = make([{ status: 200, json: [{ sec_id: 'A', name: 'Alpha' }] }]);
+  assert.deepEqual(await db.securityNames([]), {});
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await db.securityNames(['A']), { A: 'Alpha' });
+  assert.equal(calls[0].url.pathname, '/rest/v1/securities');
 });

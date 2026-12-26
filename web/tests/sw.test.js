@@ -64,11 +64,21 @@ test('tapping it with the app already open navigates that window and focuses it'
   assert.deepEqual(w.opened, []);
 });
 
-test('a notification can never send the user to another site', async () => {
+test('an item link opens the article itself, in its own window, and leaves the open GOLD window alone', async () => {
+  const seen = [];
+  const win = { navigate: async (url) => { seen.push(url); return win; }, focus: async () => {} };
+  const w = loadWorker({ windows: [win] });
+  await w.fire('notificationclick', click('https://news.example/a/1?x=2'));
+  assert.deepEqual(w.opened, ['https://news.example/a/1?x=2']);
+  assert.deepEqual(seen, []);
+});
+
+test('only http(s) links are ever opened; anything else lands on GOLD', async () => {
   const w = loadWorker();
-  await w.fire('notificationclick', click('https://evil.example/phish'));
-  await w.fire('notificationclick', click('//evil.example/x'));
-  assert.deepEqual(w.opened, ['https://gold.example/', 'https://gold.example/']);
+  for (const bad of ['javascript:alert(1)', 'data:text/html,<b>x</b>', 'ftp://files.example/x', 'intent://evil#Intent;end']) {
+    await w.fire('notificationclick', click(bad));
+  }
+  assert.deepEqual(w.opened, Array(4).fill('https://gold.example/'));
 });
 
 test('tapping closes the notification', async () => {

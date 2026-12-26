@@ -8,6 +8,13 @@
 export const inFilter = (ids) =>
   `in.(${ids.map((id) => `"${String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')})`;
 
+// What the sender needs from each source table: enough to say what the item is
+// and to open it (news.url / filings.doc_url).
+const SELECTS = {
+  news: 'id,sec_id,title,published_at,url',
+  filings: 'id,sec_id,title,published_at,doc_url,source',
+};
+
 // No request may hang the workflow step it runs in.
 const TIMEOUT_MS = 15000;
 
@@ -80,10 +87,21 @@ export function supabaseDb({ url, key, fetchImpl = fetch }) {
     async newRows(source, secIds, afterId) {
       return (await call('GET', source, {
         params: {
-          select: 'id,sec_id,title,published_at', sec_id: inFilter(secIds), id: `gt.${afterId}`,
+          select: SELECTS[source], sec_id: inFilter(secIds), id: `gt.${afterId}`,
           order: 'id.asc', limit: '500',
         },
       })) || [];
+    },
+    // The newest rows for these securities, regardless of any mark (test mode).
+    async latestRows(source, secIds, limit) {
+      return (await call('GET', source, {
+        params: { select: SELECTS[source], sec_id: inFilter(secIds), order: 'id.desc', limit: String(limit) },
+      })) || [];
+    },
+    async securityNames(secIds) {
+      if (!secIds.length) return {};
+      const rows = await call('GET', 'securities', { params: { select: 'sec_id,name', sec_id: inFilter(secIds) } });
+      return Object.fromEntries((rows || []).map((r) => [r.sec_id, r.name]));
     },
   };
 }
