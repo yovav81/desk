@@ -102,5 +102,14 @@ class FormatLine(unittest.TestCase):
         )
 
 
+class Notice(unittest.TestCase):
+    def test_one_annotation_per_group(self):
+        # GitHub shows at most 10 notices per step: one per group, not per query.
+        self.assertEqual(
+            feed_probe.notice("FEEDPROBE news", ["scope=own ms=1", "scope=eq ms=2"]),
+            "::notice title=FEEDPROBE news::scope=own ms=1 | scope=eq ms=2",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

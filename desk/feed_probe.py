@@ -87,10 +87,17 @@ def format_line(table: str, scope: str, n_ids: int, s: dict) -> str:
     )
 
 
-def _emit(title: str, line: str) -> None:
-    print(f"{title} {line}")
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::notice title={title}::{line}")
+def notice(title: str, lines: list[str]) -> str:
+    """One annotation per GROUP: GitHub shows at most 10 notices per step, and
+    the first version of this probe lost four of its fourteen query lines."""
+    return f"::notice title={title}::" + " | ".join(lines)
+
+
+def _emit(title: str, lines: list[str]) -> None:
+    for line in lines:
+        print(f"{title} {line}")
+    if lines and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(notice(title, lines))
 
 
 def _error_line(exc: Exception) -> str:
@@ -133,23 +140,27 @@ def run(engine) -> int:
     with engine.connect() as conn:
         conn.execute(text(f"set statement_timeout = {STATEMENT_TIMEOUT_MS}"))
 
-        for name, heap, total, rows in conn.execute(text(
-            "select relname, pg_relation_size(oid), pg_total_relation_size(oid), reltuples::bigint "
-            "from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace "
-            "and relname in ('news', 'emails', 'filings') order by relname")):
-            _emit("FEEDPROBE size", f"table={name} heap_mb={heap // 2**20} total_mb={total // 2**20} rows_est={rows}")
+        _emit("FEEDPROBE size", [
+            f"table={name} heap_mb={heap // 2**20} total_mb={total // 2**20} rows_est={rows}"
+            for name, heap, total, rows in conn.execute(text(
+                "select relname, pg_relation_size(oid), pg_total_relation_size(oid), reltuples::bigint "
+                "from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace "
+                "and relname in ('news', 'emails', 'filings') order by relname"))
+        ])
 
+        roles = []
         for role, config in conn.execute(text(
             "select rolname, coalesce(array_to_string(rolconfig, ' '), '-') from pg_roles "
             "where rolname in ('authenticated', 'authenticator', 'anon') order by rolname")):
             timeouts = " ".join(c for c in config.split() if c.startswith("statement_timeout")) or "-"
-            _emit("FEEDPROBE role", f"role={role} {timeouts}")
+            roles.append(f"role={role} {timeouts}")
+        _emit("FEEDPROBE role", roles)
 
         try:
             id_sets = scopes(conn)
         except Exception as exc:  # noqa: BLE001 — class name only, never the message
             conn.rollback()
-            _emit("FEEDPROBE scopes", _error_line(exc))
+            _emit("FEEDPROBE scopes", [_error_line(exc)])
             id_sets = {}
 
         plan = [("macro", "news", None), ("macro", "emails", None)]
@@ -157,14 +168,23 @@ def run(engine) -> int:
             if ids:
                 plan += [(scope, table, ids) for table in TABLES]
 
+        # In the order the queries ran: a first scan of a table warms the cache
+        # for the next, so position matters when reading the numbers.
+        lines: dict[str, list[str]] = {table: [] for table in TABLES}
+        total_ms = 0
         for scope, table, ids in plan:
             kind = "macro" if ids is None else "ids"
             try:
-                line = format_line(table, scope, len(ids or []), _explain(conn, feed_sql(table, kind), ids))
+                summary = _explain(conn, feed_sql(table, kind), ids)
+                total_ms += summary["ms"]
+                line = format_line(table, scope, len(ids or []), summary)
             except Exception as exc:  # noqa: BLE001 — class name only: the message quotes the statement
                 conn.rollback()
                 line = f"table={table} scope={scope} ids={len(ids or [])} {_error_line(exc)}"
-            _emit("FEEDPROBE query", line)
+            lines[table].append(line)
+        for table, table_lines in lines.items():
+            _emit(f"FEEDPROBE {table}", table_lines)
+        _emit("FEEDPROBE total", [f"queries={len(plan)} sum_ms={total_ms}"])
     return 0
 
 

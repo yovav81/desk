@@ -115,6 +115,11 @@ news = Table(
     Column("category", String(16), nullable=False, server_default="stock"),  # stock | macro
 )
 Index("ix_news_published_at", news.c.published_at)
+# Feed indexes (sql/015): what the dashboard's queries filter on, with the date in
+# the order they ask for (DESC NULLS LAST) — the plain date indexes above cannot
+# serve that order. Postgres only: SQLite cannot put NULLS LAST in an index.
+Index("ix_news_sec_date", news.c.sec_id, news.c.published_at.desc().nulls_last()).ddl_if(dialect="postgresql")
+Index("ix_news_category_date", news.c.category, news.c.published_at.desc().nulls_last()).ddl_if(dialect="postgresql")
 
 emails = Table(
     "emails",
@@ -131,6 +136,9 @@ emails = Table(
     Column("is_single_stock", Boolean, nullable=False, server_default=text("false")),  # sql/011; Bloomberg per-stock subject -> never macro
 )
 Index("ix_emails_received_at", emails.c.received_at)
+Index("ix_emails_sec_date", emails.c.sec_id, emails.c.received_at.desc().nulls_last()).ddl_if(dialect="postgresql")  # sql/015
+Index("ix_emails_macro", emails.c.is_single_stock, emails.c.received_at.desc().nulls_last(),
+      postgresql_where=emails.c.sec_id.is_(None)).ddl_if(dialect="postgresql")  # sql/015: the macro tab's mail
 
 quotes = Table(
     "quotes",
@@ -196,6 +204,7 @@ filings = Table(
     UniqueConstraint("source", "maya_id", name="uq_filings_source_maya_id"),  # dedup guard — sacred, like news.url
 )
 Index("ix_filings_published_at", filings.c.published_at)
+Index("ix_filings_sec_date", filings.c.sec_id, filings.c.published_at.desc().nulls_last()).ddl_if(dialect="postgresql")  # sql/015
 # SEC dedup guard. A unique INDEX (not a constraint) to mirror the live DB,
 # where sql/002 used CREATE UNIQUE INDEX IF NOT EXISTS for idempotency.
 # ON CONFLICT (source, accession_no) infers from it identically.
