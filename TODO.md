@@ -702,6 +702,19 @@
       visible signal when a list has items and no admin device (a warning
       annotation is not enough — nobody reads it), and a
       `pushsubscriptionchange` handler in `sw.js`.
+    - [x] **Feed statement timeouts** (2026-12-29) — every feed query was a
+      full scan; fixed by `sql/015_feed_indexes.sql`, measured before/after
+      with `feed_probe.yml` (14 queries: 518 ms; four of them were 9,689 ms).
+      Still open from that incident:
+      - other users' feeds were NOT measured (the probe runs the admin's
+        scopes). A dense personal watchlist still sorts all its rows; if one is
+        slow, add `(date desc nulls last)` indexes so the planner can stop at
+        500, and extend the probe with the largest non-admin watchlist.
+      - one failed scope blanks the whole feed (`useNews` shows the first
+        error) — render what arrived and say what did not.
+      - `emails` has no retention: 95k rows / 113 MB and growing (mostly
+        Bloomberg alerts), on a 500 MB plan.
+      - the database is slow: a fully cached 73 MB scan took 1.5–5 s.
     - **Filings lane is saturated.** MAYA step 326–400 s after EQ joined
       (229–308 s earlier the same afternoon; 83–123 s before the lists), so a
       run takes 7–8 min against a 5-min dispatch and runs queue behind each

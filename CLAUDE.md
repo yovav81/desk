@@ -756,6 +756,27 @@ hand it lists.
   Tab predicates moved verbatim into `filterFeed`; the three old tabs return
   what they always did. **EQ / CORP tabs** appear only when `list_members`
   returns rows (admins). `/?tab=list:corp` opens the news panel on that tab.
+- **Every feed query shape has its own index (sql/015, 2026-12-29) — keep it
+  that way.** Three days after the per-scope fetch shipped, the feed failed with
+  "canceling statement due to statement timeout" (the API role is cut at **8 s**).
+  MEASURED with `desk/feed_probe.py`: all 14 queries of one page load were
+  `Seq Scan + Sort` — nothing indexed `sec_id` or `category`, and the old date
+  indexes are ASC NULLS LAST, which cannot serve `ORDER BY <date> DESC NULLS
+  LAST`. `emails` had reached 93k rows / 73 MB and ONE cached scan of it took
+  1.5–5 s on this instance (a dev machine does it in 15 ms — **never judge a
+  query by local timing**). The per-scope fetch took a page load from 3 such
+  scans to 11, EQ made it 14. Fix: `(sec_id, <date> desc nulls last)` on
+  news/emails/filings, `(category, published_at desc nulls last)` on news, and a
+  partial `ix_emails_macro … where sec_id is null` (an `IS NULL` test does not
+  make the leading column of `(sec_id, date)` a constant for the planner, so
+  that index alone still sorts every unattributed mail). Same page load after:
+  **518 ms for all 14** (slowest 218 ms); before, four of them alone took
+  9,689 ms. `feed_probe.yml` (manual, read-only, numbers only — never an id or a
+  plan's filter text) re-measures in two minutes: run it after adding a scope, a
+  filter or a sort to the feed. It measures the ADMIN's scopes only; another
+  user's dense watchlist still sorts all of its rows (not measured).
+  `tests/test_feed_indexes_pg.py` checks the plans against a disposable Postgres
+  (`DESK_TEST_PG_URL`), skipped otherwise.
 - **Email name-tier guard: `NAME_TOKEN_BLOCKLIST`** (`collect_email.py`).
   EVERY `securities` row is a name-tier candidate and ONE distinctive word is
   enough, so list names ("מבנה נדל\"ן", "אדמה", "ביג", "ישראל קנדה") would have
@@ -946,6 +967,15 @@ technical item is CLOSED. What holds now:
   native cron kept the pipeline half-alive (a run every ~5h, all green). A
   rotation is two edits — the issuer and every consumer — and is verified by the
   consumer's real response (`net._http_response`), not by the scheduler's status.
+- **A fan-out multiplies a cost nobody measured.** Splitting the feed into
+  scopes was correct and unit-tested, and it turned 3 full table scans per page
+  load into 14 — on tables whose single scan was already seconds long. The
+  tests covered WHICH rows come back, never what it costs to fetch them. Before
+  multiplying a query, measure one of it in production (`feed_probe.yml`).
+- **GitHub shows at most 10 notice annotations per step.** The first probe run
+  printed 17 lines and four query timings silently never arrived. Annotations
+  are the only channel readable from outside a run here — group lines into one
+  annotation per topic.
 
 ## Secrets
 
