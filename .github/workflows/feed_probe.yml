@@ -1,0 +1,44 @@
+name: feed-probe
+
+# Times the dashboard feed's own queries against the live database
+# (desk/feed_probe.py). MANUAL ONLY, read-only. Output is NUMBERS ONLY — table
+# sizes, milliseconds, plan node names, buffer counts. Never a row, an id, a
+# title or a plan's filter text: this repo's logs are public.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desk-feed-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PYTHONUNBUFFERED: "1"
+      DESK_DB_URL: ${{ secrets.DESK_DB_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Require DESK_DB_URL
+        run: |
+          if [ -z "$DESK_DB_URL" ]; then
+            echo "::error::DESK_DB_URL secret is not set — refusing to run."
+            exit 1
+          fi
+
+      - name: Probe feed queries
+        timeout-minutes: 4
+        run: python -m desk.feed_probe
