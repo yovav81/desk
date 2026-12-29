@@ -694,9 +694,19 @@
 17. [x] **Dependabot vulnerabilities** — fixed 2026-11-12 (`5f97b87`).
 18. [ ] **Version `sql/005_*`** migration files (still untracked).
 19. [ ] **Phase 29 follow-ups** (born 2026-12-26):
-    - `EQ_DATA_TOKEN` secret (read-only PAT for eq-data) — until it exists the
-      EQ list is skipped; then dispatch `tase_list.yml` with `replace_owner`
-      once to replace the owner's watchlist (backup in `watchlist_backup`).
+    - [x] `EQ_DATA_TOKEN` saved and EQ synced 2026-12-29 (21/21 placed, 11 new
+      securities); the owner's watchlist replaced in the same run
+      (`added=14 removed=17 backed_up=83`).
+    - **Push: a lost device is silent.** The only subscription got a 410 on
+      2026-12-27 08:17 UTC and 74 items went to nobody for two days. Wanted: a
+      visible signal when a list has items and no admin device (a warning
+      annotation is not enough — nobody reads it), and a
+      `pushsubscriptionchange` handler in `sw.js`.
+    - **Filings lane is saturated.** MAYA step 326–400 s after EQ joined
+      (229–308 s earlier the same afternoon; 83–123 s before the lists), so a
+      run takes 7–8 min against a 5-min dispatch and runs queue behind each
+      other (`cancel-in-progress: false`). Option: poll list-only issuers every
+      other run.
     - Refine `NAME_TOKEN_BLOCKLIST` from real mail:
       `python -m desk.attribution_dryrun` on a machine with `.env` (LOCAL ONLY).
     - Measure after go-live: news step (baseline 190–312 s of 900), MAYA step
